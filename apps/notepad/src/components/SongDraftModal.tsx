@@ -67,7 +67,7 @@ export function SongDraftModal({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && !loading && onWrite(note)}
-            placeholder="Direction for this draft (optional), e.g. shorter hook, pettier verse 2"
+            placeholder="Optional: steer the next draft, e.g. shorter hook, pettier verse 2"
             className="min-w-0 flex-1 rounded-md border border-foreground/[0.08] bg-background px-3 py-1.5 text-sm placeholder:text-foreground/50 focus:outline-none focus:ring-1 focus:ring-foreground/20"
           />
           <button
@@ -75,13 +75,13 @@ export function SongDraftModal({
             disabled={loading}
             className="rounded-md border border-foreground/[0.08] px-3 py-1.5 text-sm hover:bg-foreground/5 disabled:opacity-50"
           >
-            {loading ? "Writing…" : draft ? "Write another" : "Write draft"}
+            {loading ? "Writing…" : draft ? "Write another" : "Write a draft"}
           </button>
         </div>
 
         <div className="mt-3 min-h-40 flex-1 overflow-y-auto rounded-md bg-foreground/[0.04] p-3 text-sm leading-relaxed">
           {loading && !draft ? (
-            <p className="animate-pulse text-foreground/60">Writing the song (about a minute)…</p>
+            <p className="animate-pulse text-foreground/60">Writing your song (about 20 s)…</p>
           ) : draft ? (
             draft.split("\n").map((line, i) => {
               const reason = flags.get(i);
@@ -93,7 +93,7 @@ export function SongDraftModal({
               );
             })
           ) : (
-            <p className="text-foreground/60">Press Write draft. It takes about a minute on GPT-6.2 Astra.</p>
+            <p className="text-foreground/60">Press Write a draft. It takes about 20 s.</p>
           )}
           {loading && draft && <p className="mt-2 animate-pulse text-xs text-foreground/60">Writing another…</p>}
         </div>

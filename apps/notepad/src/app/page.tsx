@@ -201,13 +201,8 @@ function Editor() {
     pitchIdeas("");
   }, [pad, songDraft, router, pitchIdeas]);
 
-  const openSongDraft = useCallback(() => {
-    setSongVoiceLines(readVoiceLines(40));
-    setIsSongOpen(true);
-  }, [readVoiceLines]);
-
   const writeSong = useCallback(
-    (note: string) =>
+    (note: string, voiceLines = songVoiceLines) =>
       void songDraft.write(
         {
           genre: settings.genre,
@@ -215,7 +210,7 @@ function Editor() {
           brief: pad.brief,
           styleCard: pad.styleCard,
           existing: content,
-          voiceLines: songVoiceLines,
+          voiceLines,
           note,
           model: prefs.lyricsModel || undefined,
         },
@@ -223,6 +218,14 @@ function Editor() {
       ),
     [songDraft, settings.genre, settings.bpm, pad.brief, pad.styleCard, content, songVoiceLines, prefs.lyricsModel],
   );
+
+  /** Opening the dialog starts a draft straight away unless one is already there or on its way. */
+  const openSongDraft = useCallback(() => {
+    const voiceLines = readVoiceLines(40);
+    setSongVoiceLines(voiceLines);
+    setIsSongOpen(true);
+    if (!songDraft.draft && !songDraft.loading) writeSong("", voiceLines);
+  }, [readVoiceLines, songDraft.draft, songDraft.loading, writeSong]);
 
   const acceptSongDraft = useCallback(
     (text: string) => {
