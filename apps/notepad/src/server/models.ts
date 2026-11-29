@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 
 export type Provider = "codex" | "anthropic";
 export type Effort = "low" | "medium" | "high";
-export type Role = "lyrics" | "fast" | "research";
+export type Role = "lyrics" | "fast" | "research" | "ideas";
 
 export type ModelOption = {
   id: string;
@@ -36,12 +36,15 @@ const PREFERENCE: Record<Role, string[]> = {
   lyrics: ["codex:gpt-6.2-astra", "anthropic:claude-opus-5-5"],
   fast: ["codex:gpt-6.2-sol", "anthropic:claude-haiku-5-5"],
   research: ["anthropic:claude-opus-5-5", "codex:gpt-6.2-astra"],
+  // Track ideas: Sol pitched as well as Astra on 2026-11-29 in 25 s instead of 42 s.
+  ideas: ["codex:gpt-6.2-sol", "anthropic:claude-sonnet-5-5"],
 };
 
 const ROLE_ENV: Record<Role, string> = {
   lyrics: "LYRICPAD_LYRICS_MODEL",
   fast: "LYRICPAD_FAST_MODEL",
   research: "LYRICPAD_RESEARCH_MODEL",
+  ideas: "LYRICPAD_IDEAS_MODEL",
 };
 
 function isExecutable(path: string): boolean {
@@ -110,5 +113,5 @@ export function defaultModels(): Record<Role, string | null> {
       return null;
     }
   };
-  return { lyrics: pick("lyrics"), fast: pick("fast"), research: pick("research") };
+  return { lyrics: pick("lyrics"), fast: pick("fast"), research: pick("research"), ideas: pick("ideas") };
 }

@@ -67,7 +67,7 @@ export type StyleSource = { title: string; artist: string };
 
 export type ModelsResponse = {
   options: { id: string; label: string; available: boolean }[];
-  defaults: { lyrics: string | null; fast: string | null; research: string | null };
+  defaults: { lyrics: string | null; fast: string | null; research: string | null; ideas: string | null };
 };
 
 export type InspirationResponse = {
