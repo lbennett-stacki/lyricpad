@@ -1,103 +1,56 @@
 import { NextRequest, NextResponse } from "next/server";
-import { OpenAI } from "openai";
+import { dictionary } from "cmu-pronouncing-dictionary";
+import { countLineSyllables, rhymeKind } from "~/lib/phonetics";
+import { filterCandidates } from "~/lib/lyrics/candidates";
+import { caretContext } from "~/lib/lyrics/context";
+import { buildSystemPrompt, buildUserPrompt, candidatesSchema } from "~/lib/lyrics/prompt";
+import type { SuggestResponse } from "~/lib/lyrics/types";
+import { parseSuggestRequest } from "~/lib/lyrics/validate";
+import { generateJson, GenerationError } from "~/server/generate";
+import { ModelUnavailableError, resolveModel } from "~/server/models";
 
-const systemPrompt = (isPartial: boolean) =>
-  `
-You are a creative lyricist helping to write song lyrics.
-Given the existing lyrics, ${
-    isPartial
-      ? "complete the line with text"
-      : "suggest a single additional line"
-  } that flows naturally and maintains the style, rhythm, and theme.
-Only respond with the ${
-    isPartial ? "line completion" : "suggested line"
-  }, no explanations or quotes.
-`.trim();
-
-const inspirationPrompt = (inspiration?: string) =>
-  `
-${inspiration ? `Inspiration/Style guidance:\n\n${inspiration}\n\n` : ""}
-`.trim();
-
-const userPrompt = (content: string, isPartial: boolean) =>
-  `
-${content ? `Here are the current lyrics:\n\n${content}` : ""}
-
-
-${
-  isPartial
-    ? `Complete this line:\n\n${content.split("\n").pop()}\n\n`
-    : "Suggest the next line:"
-}
-
-
-`.trim();
+type RawCandidates = { candidates?: { text?: unknown; strategy?: unknown }[] };
 
 export const POST = async (req: NextRequest) => {
+  const request = parseSuggestRequest(await req.json().catch(() => null));
+
   try {
-    const { content, inspiration } = await req.json();
+    const option = resolveModel(request.mode === "full" ? "lyrics" : "fast", request.model);
+    const { partial } = caretContext(request.before);
+    const countSyllables = (line: string) => countLineSyllables(line, dictionary);
 
-    if (!process.env.OPENAI_API_KEY) {
-      return NextResponse.json(
-        { error: "OpenAI API key not configured" },
-        { status: 500 }
-      );
-    }
-
-    const client = new OpenAI({
-      apiKey: process.env.OPENAI_API_KEY,
+    const raw = await generateJson<RawCandidates>(option, {
+      system: buildSystemPrompt(request.genre, request.mode),
+      user: buildUserPrompt(request, countSyllables(partial)),
+      schema: candidatesSchema(),
+      signal: req.signal,
     });
 
-    const lastLine = content.split("\n").pop();
-    const isPartial = lastLine !== "";
-
-    const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    const candidates = filterCandidates(
       {
-        role: "system",
-        content: systemPrompt(isPartial),
+        raw: (raw.candidates ?? []).map((c) => ({ text: String(c.text ?? ""), strategy: String(c.strategy ?? "") })),
+        partial,
+        genre: request.genre,
+        targetSyllables: request.targetSyllables,
+        rhymeTarget: request.rhymeTarget,
+        writerText: [request.before, request.after, ...request.voiceLines].join("\n"),
+        references: [],
+        rejected: request.rejected,
+        limit: request.mode === "full" ? 5 : 1,
       },
-    ];
-
-    if (inspiration) {
-      messages.push({
-        role: "user",
-        content: inspirationPrompt(inspiration),
-      });
-    }
-
-    messages.push({
-      role: "user",
-      content: userPrompt(content, isPartial),
-    });
-
-    const response = await client.chat.completions.create(
-      {
-        messages,
-        model: "gpt-5",
-        reasoning_effort: "minimal",
-        verbosity: "low",
-      },
-      {
-        signal: req.signal,
-      }
+      { countSyllables, rhymeKind: (a, b) => rhymeKind(a, b, dictionary) },
     );
 
-    const suggestion = response.choices[0]?.message?.content?.trim();
-
-    if (!suggestion) {
-      throw new Error("No suggestion received from OpenAI");
-    }
-
-    return NextResponse.json({ suggestion });
+    return NextResponse.json({ candidates, model: option.id } satisfies SuggestResponse);
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
+    if (req.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
       return new Response(null, { status: 499 });
     }
-
-    console.error("Error in suggest API:", error);
-    return NextResponse.json(
-      { error: "Failed to generate suggestion" },
-      { status: 500 }
-    );
+    if (error instanceof ModelUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
+    console.error("suggest failed:", error);
+    const message = error instanceof GenerationError ? error.message : "The model call failed. Check the server log.";
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 };
