@@ -63,11 +63,16 @@ function Editor() {
   const requestSuggestions = useCallback(
     (mode: SuggestMode, before: string, after: string) => {
       const t = resolveTargets(before, countSyllables, settings);
-      const voiceLines = collectVoiceLines(
-        readAllPads().map((p) => ({ ...p, genre: p.settings?.genre ?? "" })),
-        currentPadId,
-        settings.genre,
-      );
+      let voiceLines: string[] = [];
+      try {
+        voiceLines = collectVoiceLines(
+          readAllPads().map((p) => ({ ...p, genre: p.settings?.genre ?? "" })),
+          currentPadId,
+          settings.genre,
+        );
+      } catch {
+        // storage blocked: suggest without the voice reference
+      }
       void suggestions.request({
         mode,
         before,
@@ -169,8 +174,9 @@ function Editor() {
 
   const handleInspirationSave = useCallback(
     async (brief: string): Promise<string | null> => {
+      const padId = currentPadId; // the result belongs to this pad even if the writer moves on
       if (!brief.trim()) {
-        pad.setStyle("", "", []);
+        pad.setStyle(padId, "", "", []);
         return null;
       }
       setIsBuildingStyle(true);
@@ -182,19 +188,19 @@ function Editor() {
         });
         const data = (await res.json().catch(() => null)) as (InspirationResponse & { error?: string }) | null;
         if (!res.ok || !data) {
-          pad.setStyle(brief, "", []);
+          pad.setStyle(padId, brief, "", []);
           return `${data?.error ?? `Style card failed (${res.status}).`} The brief is saved and still guides suggestions.`;
         }
-        pad.setStyle(brief, data.styleCard, data.sources);
+        pad.setStyle(padId, brief, data.styleCard, data.sources);
         return null;
       } catch {
-        pad.setStyle(brief, "", []);
+        pad.setStyle(padId, brief, "", []);
         return "Could not reach the server. The brief is saved and still guides suggestions.";
       } finally {
         setIsBuildingStyle(false);
       }
     },
-    [pad],
+    [pad, currentPadId],
   );
 
   const lineSyllables = countSyllables(currentLine);

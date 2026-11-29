@@ -88,17 +88,42 @@ export function useStoredPad() {
   }, [pad, currentPadId, persist]);
 
   const createNewPad = useCallback(() => {
+    save(); // flush the pending autosave so the last edits to this pad are kept
     const newId = generatePadId();
     setCurrentPadId(newId);
     setPad((prev) => ({ ...EMPTY, settings: { ...DEFAULT_PAD_SETTINGS, genre: prev.settings.genre } }));
     window.localStorage.setItem(CURRENT_PAD_KEY, newId);
     return newId;
-  }, []);
+  }, [save]);
 
   const setContent = useCallback((content: string) => setPad((p) => ({ ...p, content })), []);
+  const padIdRef = useRef(currentPadId);
+  useEffect(() => {
+    padIdRef.current = currentPadId;
+  }, [currentPadId]);
+
+  /**
+   * Sets the style of pad `padId`. A style card can arrive after the writer switched pads,
+   * so a result for another pad goes straight to that pad's stored record.
+   */
   const setStyle = useCallback(
-    (brief: string, styleCard: string, styleSources: PadState["styleSources"]) =>
-      setPad((p) => ({ ...p, brief, styleCard, styleSources })),
+    (padId: string, brief: string, styleCard: string, styleSources: PadState["styleSources"]) => {
+      if (padId === padIdRef.current) {
+        setPad((p) => ({ ...p, brief, styleCard, styleSources }));
+        return;
+      }
+      try {
+        const raw = window.localStorage.getItem(PAD_PREFIX + padId);
+        if (raw === null) return;
+        const stored = JSON.parse(raw) as SavedPad;
+        window.localStorage.setItem(
+          PAD_PREFIX + padId,
+          JSON.stringify({ ...stored, inspiration: brief, styleCard, styleSources } satisfies SavedPad),
+        );
+      } catch {
+        // the other pad is unreadable; drop the late result
+      }
+    },
     [],
   );
   const updateSettings = useCallback(

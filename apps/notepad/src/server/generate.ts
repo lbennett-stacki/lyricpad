@@ -61,10 +61,10 @@ async function generateWithCodex(option: ModelOption, req: GenerateRequest): Pro
       "-c", `model_reasoning_effort=${option.effort}`,
       "-c", "project_doc_max_bytes=0",
       "-c", `model_instructions_file=${instructions}`,
-      "--disable", "hooks",
-      "--disable", "apps",
-      "--disable", "plugins",
-      "--disable", "skill_search",
+      "-c", "web_search=disabled",
+      // The prompt can carry third-party text (Genius excerpts), so the turn gets no way to run
+      // commands or read files: with these off, Codex's exec tool fails closed.
+      ...CODEX_DISABLED_FEATURES.flatMap((f) => ["--disable", f]),
       "--output-schema", schema,
       "--output-last-message", out,
       "--cd", dir,
@@ -78,6 +78,8 @@ async function generateWithCodex(option: ModelOption, req: GenerateRequest): Pro
       const abort = () => child.kill("SIGTERM");
       req.signal?.addEventListener("abort", abort, { once: true });
       child.on("error", reject);
+      // codex may exit before reading stdin (bad flag, expired login); the close handler reports that.
+      child.stdin.on("error", () => undefined);
       child.on("close", (code) => {
         req.signal?.removeEventListener("abort", abort);
         if (req.signal?.aborted) reject(new DOMException("Aborted", "AbortError"));
@@ -97,6 +99,21 @@ async function generateWithCodex(option: ModelOption, req: GenerateRequest): Pro
   }
 }
 
+const CODEX_DISABLED_FEATURES = [
+  "hooks",
+  "apps",
+  "plugins",
+  "skill_search",
+  "shell_tool",
+  "unified_exec",
+  "code_mode_host",
+  "browser_use",
+  "browser_use_external",
+  "computer_use",
+  "image_generation",
+  "view_image",
+];
+
 /** The most useful error line codex printed, e.g. an unsupported model or an expired login. */
 function codexError(stderr: string): string | null {
   const lines = stderr.split("\n").filter((l) => /error/i.test(l));
@@ -112,6 +129,7 @@ async function generateWithOpenAI(option: ModelOption, req: GenerateRequest): Pr
       instructions: req.system,
       input: req.user,
       reasoning: { effort: option.effort },
+      store: false,
       text: { format: { type: "json_schema", name: "lyricpad", schema: req.schema, strict: true } },
     },
     { signal: req.signal },

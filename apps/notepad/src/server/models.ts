@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -16,7 +16,8 @@ export type ModelOption = {
 
 /**
  * Codex models run on the ChatGPT subscription the local `codex` CLI is signed in with.
- * The ids are the ones that account's catalog accepted on 2026-11-29.
+ * The ids are the ones that account's catalog accepted on 2026-11-29. Sol and Astra run at low
+ * effort: medium gave no better lines in a side-by-side on 2026-11-29 and was slower.
  */
 export const MODEL_OPTIONS: ModelOption[] = [
   { id: "codex:gpt-6.1-sol", provider: "codex", model: "gpt-6.1-sol", label: "GPT-6.1 Sol · ChatGPT", effort: "low" },
@@ -43,13 +44,20 @@ const ROLE_ENV: Record<Role, string> = {
   research: "LYRICPAD_RESEARCH_MODEL",
 };
 
-export function codexBinary(): string | null {
-  if (process.env.CODEX_BIN) return process.env.CODEX_BIN;
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    const candidate = join(dir, "codex");
-    if (dir && existsSync(candidate)) return candidate;
+function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
   }
-  return null;
+}
+
+export function codexBinary(): string | null {
+  const candidates = process.env.CODEX_BIN
+    ? [process.env.CODEX_BIN]
+    : (process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join(dir, "codex"));
+  return candidates.find(isExecutable) ?? null;
 }
 
 function codexSignedIn(): boolean {
