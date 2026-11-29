@@ -8,6 +8,8 @@ import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { useDictionary } from "../hooks/useDictionary";
 import { usePrefs } from "../hooks/usePrefs";
 import { useSuggestions } from "../hooks/useSuggestions";
+import { useTrackIdeas } from "../hooks/useTrackIdeas";
+import type { TrackIdea } from "~/lib/lyrics/ideas";
 import { LineOverlay } from "../components/LineOverlay";
 import { RhymeHighlights } from "../components/RhymeHighlights";
 import { SuggestionOverlay } from "../components/SuggestionOverlay";
@@ -40,6 +42,7 @@ function Editor() {
   const dict = useDictionary();
   const { prefs, updatePrefs, models } = usePrefs();
   const suggestions = useSuggestions(currentPadId);
+  const trackIdeas = useTrackIdeas();
   const [caret, setCaret] = useState(0);
   const [hasFocus, setHasFocus] = useState(false);
   const [isInspirationOpen, setIsInspirationOpen] = useState(false);
@@ -60,19 +63,33 @@ function Editor() {
 
   const syncCaret = useCallback(() => setCaret(textareaRef.current?.selectionStart ?? 0), [textareaRef]);
 
-  const requestSuggestions = useCallback(
-    (mode: SuggestMode, before: string, after: string) => {
-      const t = resolveTargets(before, countSyllables, settings);
-      let voiceLines: string[] = [];
+  /** The writer's own lines from other pads; empty when storage is blocked. */
+  const readVoiceLines = useCallback(
+    (max: number) => {
       try {
-        voiceLines = collectVoiceLines(
+        return collectVoiceLines(
           readAllPads().map((p) => ({ ...p, genre: p.settings?.genre ?? "" })),
           currentPadId,
           settings.genre,
+          max,
         );
       } catch {
-        // storage blocked: suggest without the voice reference
+        return [];
       }
+    },
+    [currentPadId, settings.genre],
+  );
+
+  const pitchIdeas = useCallback(
+    (steer: string) =>
+      void trackIdeas.pitch({ genre: settings.genre, steer, voiceLines: readVoiceLines(20) }),
+    [trackIdeas, settings.genre, readVoiceLines],
+  );
+
+  const requestSuggestions = useCallback(
+    (mode: SuggestMode, before: string, after: string) => {
+      const t = resolveTargets(before, countSyllables, settings);
+      const voiceLines = readVoiceLines(40);
       void suggestions.request({
         mode,
         before,
@@ -88,7 +105,7 @@ function Editor() {
         model: (mode === "full" ? prefs.lyricsModel : prefs.fastModel) || undefined,
       });
     },
-    [countSyllables, settings, currentPadId, suggestions, pad.brief, pad.styleCard, prefs.lyricsModel, prefs.fastModel],
+    [countSyllables, settings, readVoiceLines, suggestions, pad.brief, pad.styleCard, prefs.lyricsModel, prefs.fastModel],
   );
 
   const insertAtCaret = useCallback(
@@ -167,10 +184,33 @@ function Editor() {
     [setContent, suggestions],
   );
 
+  /** A new track starts with fresh ideas to pick from; earlier ones stay in the cycle. */
   const handleNewPad = useCallback(() => {
     pad.createNewPad();
     router.push("/");
-  }, [pad, router]);
+    setIsInspirationOpen(true);
+    pitchIdeas("");
+  }, [pad, router, pitchIdeas]);
+
+  const ideasForModal = useMemo(
+    () => ({
+      current: trackIdeas.current,
+      index: trackIdeas.index,
+      total: trackIdeas.ideas.length,
+      loading: trackIdeas.loading,
+      error: trackIdeas.error,
+      cycle: trackIdeas.cycle,
+      more: pitchIdeas,
+    }),
+    [trackIdeas, pitchIdeas],
+  );
+
+  const handleIdeaChosen = useCallback(
+    (idea: TrackIdea) => {
+      if (idea.bpm) pad.updateSettings({ bpm: idea.bpm });
+    },
+    [pad],
+  );
 
   const handleInspirationSave = useCallback(
     async (brief: string): Promise<string | null> => {
@@ -308,6 +348,8 @@ function Editor() {
         styleCard={pad.styleCard}
         sources={pad.styleSources}
         isLoading={isBuildingStyle}
+        ideas={ideasForModal}
+        onIdeaChosen={handleIdeaChosen}
       />
     </div>
   );

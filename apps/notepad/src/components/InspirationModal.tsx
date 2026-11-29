@@ -2,6 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { StyleSource } from "~/lib/lyrics/types";
+import { briefFromIdea, type TrackIdea } from "~/lib/lyrics/ideas";
+import { TrackIdeas } from "./TrackIdeas";
+
+type IdeasState = {
+  current: TrackIdea | null;
+  index: number;
+  total: number;
+  loading: boolean;
+  error: string | null;
+  cycle: (step: 1 | -1) => void;
+  /** Pitches a batch; `steer` is whatever is in the brief box. */
+  more: (steer: string) => void;
+};
 
 interface InspirationModalProps {
   isOpen: boolean;
@@ -12,12 +25,34 @@ interface InspirationModalProps {
   styleCard: string;
   sources: StyleSource[];
   isLoading: boolean;
+  ideas: IdeasState;
+  /** Called when the writer starts from an idea, after its brief is put in the box. */
+  onIdeaChosen: (idea: TrackIdea) => void;
 }
 
-export function InspirationModal({ isOpen, onClose, onSave, brief, styleCard, sources, isLoading }: InspirationModalProps) {
+export function InspirationModal({
+  isOpen,
+  onClose,
+  onSave,
+  brief,
+  styleCard,
+  sources,
+  isLoading,
+  ideas,
+  onIdeaChosen,
+}: InspirationModalProps) {
   const [draft, setDraft] = useState(brief);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const startFromIdea = useCallback(
+    (idea: TrackIdea) => {
+      setDraft(briefFromIdea(idea));
+      onIdeaChosen(idea);
+      textareaRef.current?.focus();
+    },
+    [onIdeaChosen],
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -39,9 +74,12 @@ export function InspirationModal({ isOpen, onClose, onSave, brief, styleCard, so
       else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isLoading) {
         e.preventDefault();
         void handleSave();
+      } else if (e.altKey && (e.code === "BracketRight" || e.code === "BracketLeft")) {
+        e.preventDefault();
+        ideas.cycle(e.code === "BracketRight" ? 1 : -1);
       }
     },
-    [onClose, handleSave, isLoading],
+    [onClose, handleSave, isLoading, ideas],
   );
 
   if (!isOpen) return null;
@@ -55,9 +93,21 @@ export function InspirationModal({ isOpen, onClose, onSave, brief, styleCard, so
       <div className="mx-4 w-full max-w-lg rounded-lg border border-foreground/[0.08] bg-background p-6 shadow-lg">
         <h2 className="text-lg font-medium">Inspiration</h2>
         <p className="mt-1 text-sm text-foreground/70">
-          Name an artist or describe a sound, e.g. “late-night Bryson Tiller, more rapping than singing”. It becomes a
-          style card the co-writer reads. No lyrics from other songs are kept or sent with suggestions.
+          Start from a pitched idea, or name an artist and describe a sound, e.g. “late-night Bryson Tiller, more
+          rapping than singing”. It becomes a style card the co-writer reads. No lyrics from other songs are kept or
+          sent with suggestions.
         </p>
+
+        <TrackIdeas
+          current={ideas.current}
+          index={ideas.index}
+          total={ideas.total}
+          loading={ideas.loading}
+          error={ideas.error}
+          onCycle={ideas.cycle}
+          onMore={() => ideas.more(draft)}
+          onUse={startFromIdea}
+        />
 
         <textarea
           id="inspiration-brief"
@@ -97,7 +147,9 @@ export function InspirationModal({ isOpen, onClose, onSave, brief, styleCard, so
             {isLoading ? "Building style card…" : draft.trim() ? "Save and build style card" : "Clear inspiration"}
           </button>
         </div>
-        <div className="mt-2 text-xs text-foreground/50">Cmd/Ctrl+Enter to save, Escape to cancel</div>
+        <div className="mt-2 text-xs text-foreground/50">
+          Alt+[ ] to cycle ideas, Cmd/Ctrl+Enter to save, Escape to cancel
+        </div>
       </div>
     </div>
   );
