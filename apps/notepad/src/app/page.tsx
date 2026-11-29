@@ -9,6 +9,8 @@ import { useDictionary } from "../hooks/useDictionary";
 import { usePrefs } from "../hooks/usePrefs";
 import { useSuggestions } from "../hooks/useSuggestions";
 import { useTrackIdeas } from "../hooks/useTrackIdeas";
+import { useSongDraft } from "../hooks/useSongDraft";
+import { SongDraftModal } from "../components/SongDraftModal";
 import type { TrackIdea } from "~/lib/lyrics/ideas";
 import { LineOverlay } from "../components/LineOverlay";
 import { RhymeHighlights } from "../components/RhymeHighlights";
@@ -48,6 +50,11 @@ function Editor() {
   const [isInspirationOpen, setIsInspirationOpen] = useState(false);
   const [isBuildingStyle, setIsBuildingStyle] = useState(false);
   const [showRhymes, setShowRhymes] = useState(false);
+  const songDraft = useSongDraft();
+  const [isSongOpen, setIsSongOpen] = useState(false);
+  const [songVoiceLines, setSongVoiceLines] = useState<string[]>([]);
+  /** Pad text from before a song draft replaced it, for one-step undo. */
+  const [undoContent, setUndoContent] = useState<string | null>(null);
 
   useKeyboardShortcuts(pad.save);
 
@@ -187,10 +194,45 @@ function Editor() {
   /** A new track starts with fresh ideas to pick from; earlier ones stay in the cycle. */
   const handleNewPad = useCallback(() => {
     pad.createNewPad();
+    songDraft.clear();
+    setUndoContent(null);
     router.push("/");
     setIsInspirationOpen(true);
     pitchIdeas("");
-  }, [pad, router, pitchIdeas]);
+  }, [pad, songDraft, router, pitchIdeas]);
+
+  const openSongDraft = useCallback(() => {
+    setSongVoiceLines(readVoiceLines(40));
+    setIsSongOpen(true);
+  }, [readVoiceLines]);
+
+  const writeSong = useCallback(
+    (note: string) =>
+      void songDraft.write(
+        {
+          genre: settings.genre,
+          bpm: settings.bpm,
+          brief: pad.brief,
+          styleCard: pad.styleCard,
+          existing: content,
+          voiceLines: songVoiceLines,
+          note,
+          model: prefs.lyricsModel || undefined,
+        },
+        songDraft.draft,
+      ),
+    [songDraft, settings.genre, settings.bpm, pad.brief, pad.styleCard, content, songVoiceLines, prefs.lyricsModel],
+  );
+
+  const acceptSongDraft = useCallback(
+    (text: string) => {
+      setUndoContent(content);
+      setContent(text);
+      setIsSongOpen(false);
+      suggestions.clear();
+    },
+    [content, setContent, suggestions],
+  );
 
   const ideasForModal = useMemo(
     () => ({
@@ -257,6 +299,9 @@ function Editor() {
           models={models}
         />
         <div className="flex items-center gap-2">
+          <button onClick={openSongDraft} className={pill}>
+            Write song
+          </button>
           <button onClick={() => setShowRhymes((v) => !v)} className={pill}>
             Rhymes
           </button>
@@ -323,6 +368,17 @@ function Editor() {
           {pad.saveState === "saving" ? "Saving…" : "Saved"}
         </span>
         <span className="tabular-nums">{wordCount} words</span>
+        {undoContent !== null && (
+          <button
+            onClick={() => {
+              setContent(undoContent);
+              setUndoContent(null);
+            }}
+            className="rounded-full border border-foreground/[0.08] px-2 py-0.5 hover:bg-foreground/5"
+          >
+            Undo song draft
+          </button>
+        )}
         <span className="tabular-nums" title="Section, syllable target and rhyme target for the next suggestion">
           {targets.section} · {currentLine.trim() ? `${lineSyllables}/` : ""}
           {targets.targetSyllables ?? "–"} syl{targets.rhymeTarget ? ` · rhyme “${targets.rhymeTarget}”` : ""}
@@ -350,6 +406,20 @@ function Editor() {
         isLoading={isBuildingStyle}
         ideas={ideasForModal}
         onIdeaChosen={handleIdeaChosen}
+      />
+
+      <SongDraftModal
+        isOpen={isSongOpen}
+        onClose={() => setIsSongOpen(false)}
+        draft={songDraft.draft}
+        loading={songDraft.loading}
+        error={songDraft.error}
+        genre={settings.genre}
+        existing={content}
+        voiceLines={songVoiceLines}
+        hasInspiration={Boolean(pad.brief.trim())}
+        onWrite={writeSong}
+        onUse={acceptSongDraft}
       />
     </div>
   );

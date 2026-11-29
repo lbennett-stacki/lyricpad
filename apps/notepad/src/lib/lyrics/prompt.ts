@@ -68,6 +68,20 @@ function avoidList(genre: Genre): string {
   return [...STOCK_IMAGERY, ...GENRE_AVOID[genre]].join(", ");
 }
 
+/** Genre craft and the machine-writing tells, shared by line suggestions and whole-song drafts. */
+export function craftGuide(genre: Genre): string {
+  return `Craft
+${GENRE_CRAFT[genre]}
+
+What makes a line read as machine-written, and what to do instead
+- Stock imagery: ${avoidList(genre)}. Use something you could photograph instead: a brand, a street, a time on a clock, an amount, a thing someone actually said. The writer may use these words themselves; you should not introduce them.
+- Naming the feeling (pain, love, soul, heart) instead of showing what the person did because of it.
+- Explaining the metaphor, or ending the line on its moral.
+- A tidy one-syllable end rhyme on every line, every line the same length. Vary it, and let rhymes sit inside the line as well as at the end.
+- Grammar the writer would not use. Contract, drop and bend words the way the voice does.
+- Slang the writer has not used, or slang from another region or era.`;
+}
+
 /** Stable per (genre, mode), so the provider can cache it. */
 export function buildSystemPrompt(genre: Genre, mode: SuggestMode): string {
   const output =
@@ -89,16 +103,7 @@ How to read the request
 - <targets> gives the section, the syllable target and the rhyme sound to land on, when known.
 - <rejected> lists lines the writer already turned down. Do not offer those or close variants of them.
 
-Craft
-${GENRE_CRAFT[genre]}
-
-What makes a line read as machine-written, and what to do instead
-- Stock imagery: ${avoidList(genre)}. Use something you could photograph instead: a brand, a street, a time on a clock, an amount, a thing someone actually said. The writer may use these words themselves; you should not introduce them.
-- Naming the feeling (pain, love, soul, heart) instead of showing what the person did because of it.
-- Explaining the metaphor, or ending the line on its moral.
-- A tidy one-syllable end rhyme on every line, every line the same length. Vary it, and let rhymes sit inside the line as well as at the end.
-- Grammar the writer would not use. Contract, drop and bend words the way the voice does.
-- Slang the writer has not used, or slang from another region or era.
+${craftGuide(genre)}
 
 Output
 Return JSON matching the schema. Each candidate's text is lyric text only: one line, no quotes, no section labels, no commentary.
