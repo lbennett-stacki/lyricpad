@@ -6,6 +6,7 @@ import { useStoredPadList } from "../../hooks/useStoredPadList";
 import type { SavedPad } from "../../types";
 import { derivePreview, deriveTitle } from "./utils";
 import { computeWordCount } from "~/lib/word-count";
+import { GENRE_LABELS } from "~/lib/lyrics/types";
 
 export default function HistoryPage() {
   const router = useRouter();
@@ -76,6 +77,7 @@ export default function HistoryPage() {
                         </div>
                       )}
                       <div className="mt-2 text-[11px] text-foreground/50">
+                        {pad.settings ? `${GENRE_LABELS[pad.settings.genre]} • ` : ""}
                         {words} words • Updated {updatedLabel}
                       </div>
                     </div>

@@ -1,311 +1,323 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useStoredPad } from "../hooks/useStoredPad";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
+import { useDictionary } from "../hooks/useDictionary";
+import { usePrefs } from "../hooks/usePrefs";
+import { useSuggestions } from "../hooks/useSuggestions";
 import { LineOverlay } from "../components/LineOverlay";
+import { RhymeHighlights } from "../components/RhymeHighlights";
 import { SuggestionOverlay } from "../components/SuggestionOverlay";
 import { InspirationModal } from "../components/InspirationModal";
+import { RhymeFinder } from "../components/RhymeFinder";
+import { SessionBar } from "../components/SessionBar";
+import { EDITOR_TEXT } from "../components/rhymeColors";
 import { computeWordCount } from "~/lib/word-count";
-import { getContentAfterCursor, getContentBeforeCursor } from "~/lib/cursor";
+import { countLineSyllables, lineStress } from "~/lib/phonetics";
+import { caretContext, resolveTargets } from "~/lib/lyrics/context";
+import { collectVoiceLines } from "~/lib/pads";
+import { readAllPads } from "~/lib/storage";
+import type { InspirationResponse, SuggestMode } from "~/lib/lyrics/types";
 
-export default function Home() {
+const pill =
+  "rounded-full border border-foreground/[0.08] bg-background/70 px-3 py-1.5 text-xs text-foreground/80 shadow-sm backdrop-blur hover:bg-foreground/5";
+
+function wordAt(text: string, caret: number): string | null {
+  const left = /[A-Za-z']*$/.exec(text.slice(0, caret))?.[0] ?? "";
+  const right = /^[A-Za-z']*/.exec(text.slice(caret))?.[0] ?? "";
+  const word = (left + right).replace(/^'+|'+$/g, "");
+  return word.length > 1 ? word : null;
+}
+
+function Editor() {
   const router = useRouter();
-  const {
-    content,
-    setContent,
-    inspiration,
-    setInspiration,
-    saveState,
-    save,
-    createNewPad,
-  } = useStoredPad();
+  const pad = useStoredPad();
+  const { content, setContent, settings, currentPadId } = pad;
   const { textareaRef } = useTextareaAutosize(content);
-  const [suggestion, setSuggestion] = useState<string>("");
-  const [isLoadingSuggestion, setIsLoadingSuggestion] = useState(false);
-  const [isLoadingInspiration, setIsLoadingInspiration] = useState(false);
-  const [isInspirationModalOpen, setIsInspirationModalOpen] = useState(false);
+  const dict = useDictionary();
+  const { prefs, updatePrefs, models } = usePrefs();
+  const suggestions = useSuggestions(currentPadId);
+  const [caret, setCaret] = useState(0);
   const [hasFocus, setHasFocus] = useState(false);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const [isInspirationOpen, setIsInspirationOpen] = useState(false);
+  const [isBuildingStyle, setIsBuildingStyle] = useState(false);
+  const [showRhymes, setShowRhymes] = useState(false);
 
-  useKeyboardShortcuts(save);
+  useKeyboardShortcuts(pad.save);
 
-  useEffect(() => {
-    return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-    };
-  }, []);
-
+  const countSyllables = useCallback((line: string) => countLineSyllables(line, dict), [dict]);
   const wordCount = useMemo(() => computeWordCount(content), [content]);
 
-  const fetchSuggestion = useCallback(
-    async (contentBeforeCursor: string) => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
+  const targets = useMemo(
+    () => resolveTargets(content.slice(0, caret), countSyllables, settings),
+    [content, caret, countSyllables, settings],
+  );
+  const currentLine = useMemo(() => caretContext(content.slice(0, caret)).partial, [content, caret]);
+  const caretWord = useMemo(() => wordAt(content, caret), [content, caret]);
 
-      const abortController = new AbortController();
-      abortControllerRef.current = abortController;
+  const syncCaret = useCallback(() => setCaret(textareaRef.current?.selectionStart ?? 0), [textareaRef]);
 
-      setIsLoadingSuggestion(true);
+  const requestSuggestions = useCallback(
+    (mode: SuggestMode, before: string, after: string) => {
+      const t = resolveTargets(before, countSyllables, settings);
+      let voiceLines: string[] = [];
       try {
-        const response = await fetch("/api/suggest", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            content: contentBeforeCursor,
-            inspiration,
-          }),
-          signal: abortController.signal,
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          setSuggestion(data.suggestion);
-        }
-      } catch (error) {
-        if (error instanceof Error && error.name !== "AbortError") {
-          console.error("Failed to fetch suggestion:", error);
-        }
-      } finally {
-        if (abortControllerRef.current === abortController) {
-          setIsLoadingSuggestion(false);
-          abortControllerRef.current = null;
-        }
+        voiceLines = collectVoiceLines(
+          readAllPads().map((p) => ({ ...p, genre: p.settings?.genre ?? "" })),
+          currentPadId,
+          settings.genre,
+        );
+      } catch {
+        // storage blocked: suggest without the voice reference
       }
+      void suggestions.request({
+        mode,
+        before,
+        after,
+        genre: settings.genre,
+        section: t.section,
+        targetSyllables: t.targetSyllables,
+        rhymeTarget: t.rhymeTarget,
+        bpm: settings.bpm,
+        brief: pad.brief,
+        styleCard: pad.styleCard,
+        voiceLines,
+        model: (mode === "full" ? prefs.lyricsModel : prefs.fastModel) || undefined,
+      });
     },
-    [inspiration]
+    [countSyllables, settings, currentPadId, suggestions, pad.brief, pad.styleCard, prefs.lyricsModel, prefs.fastModel],
   );
 
-  const fetchInspirationContext = useCallback(
-    async (inspirationText: string) => {
-      setIsLoadingInspiration(true);
-      try {
-        const response = await fetch("/api/inspiration", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            inspiration: inspirationText,
-          }),
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          return data.suggestion; // This contains the enhanced inspiration with lyrics
-        } else {
-          console.error("Failed to fetch inspiration context");
-          return inspirationText; // Return original inspiration if API fails
-        }
-      } catch (error) {
-        console.error("Error fetching inspiration context:", error);
-        return inspirationText; // Return original inspiration if API fails
-      } finally {
-        setIsLoadingInspiration(false);
-      }
+  const insertAtCaret = useCallback(
+    (text: string, opts: { spaceBefore: boolean }) => {
+      const el = textareaRef.current;
+      const at = el?.selectionStart ?? content.length;
+      const end = el?.selectionEnd ?? at;
+      const before = content.slice(0, at);
+      const gap = opts.spaceBefore && before && !/\s$/.test(before) && !/^[,.!?;:)'’]/.test(text) ? " " : "";
+      setContent(before + gap + text + content.slice(end));
+      const caretAt = at + gap.length + text.length;
+      requestAnimationFrame(() => {
+        el?.setSelectionRange(caretAt, caretAt);
+        el?.focus();
+        setCaret(caretAt);
+      });
     },
-    []
+    [content, setContent, textareaRef],
   );
 
   const acceptSuggestion = useCallback(() => {
-    if (!suggestion) {
-      return;
-    }
-
-    let newSuggestion = suggestion;
-
-    const textBeforeCursor = getContentBeforeCursor(
-      content,
-      textareaRef.current?.selectionStart ?? 0
-    );
-
-    const lastLine = textBeforeCursor.split("\n").pop();
-    const isPartial = lastLine !== "";
-
-    if (isPartial) {
-      newSuggestion = newSuggestion
-        .trim()
-        .replace(new RegExp(`^${lastLine?.trim()}`), "");
-    }
-
-    const textAfterCursor = getContentAfterCursor(
-      content,
-      textareaRef.current?.selectionStart ?? 0
-    );
-
-    const newContent =
-      (isPartial ? textBeforeCursor.trim() : textBeforeCursor) +
-      newSuggestion +
-      textAfterCursor;
-    setContent(newContent);
-    setSuggestion("");
-  }, [content, suggestion, setContent, textareaRef]);
+    if (!suggestions.current) return;
+    const partial = caretContext(content.slice(0, textareaRef.current?.selectionStart ?? 0)).partial;
+    insertAtCaret(suggestions.current.text, { spaceBefore: partial.trim() !== "" });
+    suggestions.clear();
+  }, [suggestions, content, textareaRef, insertAtCaret]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-        const contentBeforeCursor = getContentBeforeCursor(
-          content + (content.endsWith("\n") ? "" : "\n"),
-          textareaRef.current?.selectionStart
-            ? textareaRef.current.selectionStart + 1
-            : 0
-        );
-        fetchSuggestion(contentBeforeCursor);
-        return;
-      }
+      const el = e.currentTarget;
+      const mod = e.metaKey || e.ctrlKey;
 
-      if (e.key === "i" && e.metaKey) {
-        e.preventDefault();
-        const contentBeforeCursor = getContentBeforeCursor(
-          content,
-          textareaRef.current?.selectionStart ?? 0
-        );
-        fetchSuggestion(contentBeforeCursor);
-        return;
-      }
-
-      if (e.key === "Tab" && suggestion) {
+      if (e.key === "Tab" && suggestions.current) {
         e.preventDefault();
         acceptSuggestion();
         return;
       }
-
-      if (e.key === "Escape" && suggestion) {
-        e.preventDefault();
-        setSuggestion("");
+      if (e.key === "Escape") {
+        if (showRhymes) setShowRhymes(false);
+        else if (suggestions.current || suggestions.loading || suggestions.error) suggestions.dismiss();
         return;
       }
+      if (e.altKey && (e.code === "BracketRight" || e.code === "BracketLeft") && suggestions.candidates.length > 1) {
+        e.preventDefault();
+        suggestions.cycle(e.code === "BracketRight" ? 1 : -1);
+        return;
+      }
+      if (e.altKey && e.code === "KeyR") {
+        e.preventDefault();
+        setShowRhymes((v) => !v);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        suggestions.rejectAll();
+        requestSuggestions("full", content.slice(0, el.selectionStart), content.slice(el.selectionEnd));
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey && !mod && !e.altKey) {
+        suggestions.clear();
+        if (prefs.suggestOnEnter) {
+          requestSuggestions("fast", content.slice(0, el.selectionStart) + "\n", content.slice(el.selectionEnd));
+        }
+      }
     },
-    [content, fetchSuggestion, suggestion, acceptSuggestion, textareaRef]
+    [suggestions, acceptSuggestion, showRhymes, requestSuggestions, content, prefs.suggestOnEnter],
+  );
+
+  const handleChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      setContent(e.target.value);
+      setCaret(e.target.selectionStart);
+      // Typing over a suggestion means the writer is writing their own line.
+      if (!(e.nativeEvent as InputEvent).inputType?.startsWith("insertLineBreak")) suggestions.clear();
+    },
+    [setContent, suggestions],
   );
 
   const handleNewPad = useCallback(() => {
-    createNewPad();
-    setSuggestion("");
+    pad.createNewPad();
     router.push("/");
-  }, [createNewPad, router]);
-
-  const handleViewHistory = useCallback(() => {
-    router.push("/history");
-  }, [router]);
-
-  const handleNewInspiration = useCallback(() => {
-    setIsInspirationModalOpen(true);
-  }, []);
+  }, [pad, router]);
 
   const handleInspirationSave = useCallback(
-    async (newInspiration: string) => {
-      if (newInspiration.trim()) {
-        const enhancedInspiration = await fetchInspirationContext(
-          newInspiration
-        );
-        setInspiration(newInspiration + "\n\n" + enhancedInspiration);
+    async (brief: string): Promise<string | null> => {
+      const padId = currentPadId; // the result belongs to this pad even if the writer moves on
+      if (!brief.trim()) {
+        pad.setStyle(padId, "", "", []);
+        return null;
+      }
+      setIsBuildingStyle(true);
+      try {
+        const res = await fetch("/api/inspiration", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ brief }),
+        });
+        const data = (await res.json().catch(() => null)) as (InspirationResponse & { error?: string }) | null;
+        if (!res.ok || !data) {
+          pad.setStyle(padId, brief, "", []);
+          return `${data?.error ?? `Style card failed (${res.status}).`} The brief is saved and still guides suggestions.`;
+        }
+        pad.setStyle(padId, brief, data.styleCard, data.sources);
+        return null;
+      } catch {
+        pad.setStyle(padId, brief, "", []);
+        return "Could not reach the server. The brief is saved and still guides suggestions.";
+      } finally {
+        setIsBuildingStyle(false);
       }
     },
-    [setInspiration, fetchInspirationContext]
+    [pad, currentPadId],
   );
 
-  useEffect(() => {
-    if (!content && !suggestion && inspiration) {
-      fetchSuggestion("");
-    }
-  }, [content, suggestion, fetchSuggestion, inspiration]);
-
-  useEffect(() => {
-    if (inspiration) {
-      setSuggestion("");
-    }
-  }, [inspiration, fetchSuggestion]);
+  const lineSyllables = countSyllables(currentLine);
+  const stress = dict && currentLine.trim() ? lineStress(currentLine, dict) : "";
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      <div className="flex items-center justify-end gap-2 z-10 p-4">
-        <button
-          onClick={handleViewHistory}
-          className="rounded-full border border-foreground/[0.08] bg-background/70 px-3 py-1.5 text-xs text-foreground/80 shadow-sm backdrop-blur hover:bg-foreground/5"
-        >
-          History
-        </button>
-        <button
-          onClick={handleNewPad}
-          className="rounded-full border border-foreground/[0.08] bg-background/70 px-3 py-1.5 text-xs text-foreground/80 shadow-sm backdrop-blur hover:bg-foreground/5"
-        >
-          New Pad
-        </button>
-        <button
-          onClick={handleNewInspiration}
-          className="rounded-full border border-foreground/[0.08] bg-background/70 px-3 py-1.5 text-xs text-foreground/80 shadow-sm backdrop-blur hover:bg-foreground/5"
-        >
-          New Inspiration
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 p-4">
+        <SessionBar
+          settings={settings}
+          onSettings={pad.updateSettings}
+          prefs={prefs}
+          onPrefs={updatePrefs}
+          models={models}
+        />
+        <div className="flex items-center gap-2">
+          <button onClick={() => setShowRhymes((v) => !v)} className={pill}>
+            Rhymes
+          </button>
+          <button onClick={() => router.push("/history")} className={pill}>
+            History
+          </button>
+          <button onClick={handleNewPad} className={pill}>
+            New Pad
+          </button>
+          <button onClick={() => setIsInspirationOpen(true)} className={pill}>
+            {pad.brief ? "Inspiration ✓" : "Inspiration"}
+          </button>
+        </div>
       </div>
 
-      <main className="mx-auto w-full max-w-3xl  relative">
-        <textarea
-          ref={textareaRef}
-          aria-label="Lyrics notepad"
-          spellCheck={false}
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onFocus={() => setHasFocus(true)}
-          onBlur={() => setHasFocus(false)}
-          placeholder={
-            !hasFocus || content || !suggestion
-              ? "Start writing your lyrics…"
-              : ""
-          }
-          className="block w-full resize-none bg-transparent outline-none border-0 placeholder:opacity-40 caret-foreground text-[16px] sm:text-[18px] leading-relaxed tracking-[-0.005em] selection:bg-foreground/10"
-        />
-        <LineOverlay content={content} textareaRef={textareaRef} />
-        {hasFocus && (
-          <SuggestionOverlay
-            content={content}
-            suggestion={suggestion}
-            isLoading={isLoadingSuggestion}
-            textareaRef={textareaRef}
+      <main className="relative mx-auto w-full max-w-3xl px-4 pb-24 sm:px-0">
+        <div className="relative">
+          <RhymeHighlights content={content} dict={dict} />
+          <textarea
+            id="lyrics"
+            ref={textareaRef}
+            aria-label="Lyrics notepad"
+            spellCheck={false}
+            value={content}
+            onChange={handleChange}
+            onKeyDown={handleKeyDown}
+            onKeyUp={syncCaret}
+            onClick={syncCaret}
+            onSelect={syncCaret}
+            onFocus={() => setHasFocus(true)}
+            onBlur={() => setHasFocus(false)}
+            placeholder={"Start writing your lyrics…\n\nLabel sections with [Verse], [Hook] or [Bridge]."}
+            className={`relative block w-full resize-none border-0 bg-transparent caret-foreground outline-none placeholder:opacity-40 selection:bg-foreground/10 ${EDITOR_TEXT}`}
           />
-        )}
+          <LineOverlay content={content} dict={dict} textareaRef={textareaRef} />
+          {hasFocus && (
+            <SuggestionOverlay
+              content={content}
+              candidate={suggestions.current}
+              index={suggestions.index}
+              total={suggestions.candidates.length}
+              loading={suggestions.loading}
+              error={suggestions.error}
+              textareaRef={textareaRef}
+            />
+          )}
+        </div>
       </main>
 
-      <div className="fixed bottom-4 right-4 flex items-center gap-2 rounded-full border border-foreground/[0.08] bg-background/70 px-3 py-1.5 text-xs text-foreground/70 shadow-sm backdrop-blur">
+      {showRhymes && (
+        <RhymeFinder
+          word={caretWord}
+          dict={dict}
+          onPick={(w) => insertAtCaret(w, { spaceBefore: true })}
+          onClose={() => setShowRhymes(false)}
+        />
+      )}
+
+      <div className="fixed bottom-4 right-4 flex max-w-[calc(100vw-2rem)] flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-2xl border border-foreground/[0.08] bg-background/70 px-3 py-1.5 text-xs text-foreground/70 shadow-sm backdrop-blur">
         <span className="inline-flex items-center gap-1">
-          {saveState === "saving" ? (
-            <>
-              <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-foreground/40" />
-              Saving…
-            </>
-          ) : (
-            <>
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-foreground/30" />
-              Saved
-            </>
-          )}
+          <span
+            className={`inline-block h-1.5 w-1.5 rounded-full ${pad.saveState === "saving" ? "animate-pulse bg-foreground/40" : "bg-foreground/30"}`}
+          />
+          {pad.saveState === "saving" ? "Saving…" : "Saved"}
         </span>
-        <span className="mx-1 h-3 w-px bg-foreground/10" />
         <span className="tabular-nums">{wordCount} words</span>
-        <span className="mx-1 h-3 w-px bg-foreground/10" />
+        <span className="tabular-nums" title="Section, syllable target and rhyme target for the next suggestion">
+          {targets.section} · {currentLine.trim() ? `${lineSyllables}/` : ""}
+          {targets.targetSyllables ?? "–"} syl{targets.rhymeTarget ? ` · rhyme “${targets.rhymeTarget}”` : ""}
+        </span>
+        {stress && (
+          <span className="font-mono tracking-tight" title="Stress of the current line: / stressed, x unstressed, ? unknown word">
+            {stress.replace(/1/g, "/").replace(/0/g, "x")}
+          </span>
+        )}
         <span className="opacity-70">
-          {suggestion ? "Tab to accept • " : ""}
-          {isLoadingSuggestion ? "Loading… • " : "Enter for AI • "}
-          Cmd/Ctrl+S
+          {suggestions.current
+            ? `Tab accept · ${suggestions.candidates.length > 1 ? "Alt+[ ] cycle · " : ""}Esc dismiss · `
+            : ""}
+          {prefs.suggestOnEnter ? "Enter quick line · " : ""}Cmd/Ctrl+I five options · Alt+R rhymes
         </span>
       </div>
 
       <InspirationModal
-        isOpen={isInspirationModalOpen}
-        onClose={() => setIsInspirationModalOpen(false)}
+        isOpen={isInspirationOpen}
+        onClose={() => setIsInspirationOpen(false)}
         onSave={handleInspirationSave}
-        currentInspiration={inspiration}
-        isLoading={isLoadingInspiration}
+        brief={pad.brief}
+        styleCard={pad.styleCard}
+        sources={pad.styleSources}
+        isLoading={isBuildingStyle}
       />
     </div>
+  );
+}
+
+/** useSearchParams (in useStoredPad) needs a Suspense boundary for the static build. */
+export default function Home() {
+  return (
+    <Suspense>
+      <Editor />
+    </Suspense>
   );
 }
