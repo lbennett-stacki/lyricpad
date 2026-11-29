@@ -12,10 +12,10 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
+    "@openai/codex": "0.172.0",
     "cmu-pronouncing-dictionary": "3.0.0",
     "genius-lyrics": "^4.4.7",
     "next": "15.4.6",
-    "openai": "^7.65.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "wordlist-english": "1.2.1"

@@ -2,7 +2,7 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
-export type Provider = "codex" | "openai" | "anthropic";
+export type Provider = "codex" | "anthropic";
 export type Effort = "low" | "medium" | "high";
 export type Role = "lyrics" | "fast" | "research";
 
@@ -15,27 +15,27 @@ export type ModelOption = {
 };
 
 /**
- * Codex models run on the ChatGPT subscription the local `codex` CLI is signed in with.
- * The ids are the ones that account's catalog accepted on 2026-11-29. Sol and Astra run at low
- * effort: medium gave no better lines in a side-by-side on 2026-11-29 and was slower.
+ * Codex models run on the ChatGPT subscription the local Codex CLI is signed in with; there is
+ * no OpenAI API key path. The 6.2 models need Codex CLI 0.172 or later, which this app pins.
+ * The ids are the ones the Plus catalog listed on 2026-11-29. In a side-by-side that day,
+ * GPT-6.2 Astra at medium wrote the strongest five options in 7–9 s (medium was no slower than
+ * low), and GPT-6.2 Sol at low wrote a better quick line than Luna for about 1 s more.
  */
 export const MODEL_OPTIONS: ModelOption[] = [
+  { id: "codex:gpt-6.2-astra", provider: "codex", model: "gpt-6.2-astra", label: "GPT-6.2 Astra · ChatGPT", effort: "medium" },
+  { id: "codex:gpt-6.2-sol", provider: "codex", model: "gpt-6.2-sol", label: "GPT-6.2 Sol · ChatGPT", effort: "low" },
   { id: "codex:gpt-6.1-sol", provider: "codex", model: "gpt-6.1-sol", label: "GPT-6.1 Sol · ChatGPT", effort: "low" },
-  { id: "codex:gpt-6-astra", provider: "codex", model: "gpt-6-astra", label: "GPT-6 Astra · ChatGPT", effort: "low" },
   { id: "codex:gpt-6-luna", provider: "codex", model: "gpt-6-luna", label: "GPT-6 Luna · ChatGPT", effort: "low" },
-  { id: "openai:gpt-6.2-sol", provider: "openai", model: "gpt-6.2-sol", label: "GPT-6.2 Sol · API", effort: "medium" },
-  { id: "openai:gpt-6.2-astra", provider: "openai", model: "gpt-6.2-astra", label: "GPT-6.2 Astra · API", effort: "medium" },
-  { id: "openai:gpt-6-luna", provider: "openai", model: "gpt-6-luna", label: "GPT-6 Luna · API", effort: "low" },
   { id: "anthropic:claude-opus-5-5", provider: "anthropic", model: "claude-opus-5-5", label: "Claude Opus 5.5 · API", effort: "medium" },
   { id: "anthropic:claude-sonnet-5-5", provider: "anthropic", model: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 · API", effort: "low" },
   { id: "anthropic:claude-haiku-5-5", provider: "anthropic", model: "claude-haiku-5-5", label: "Claude Haiku 5.5 · API", effort: "low" },
 ];
 
-/** First available entry wins. Lyrics lean on OpenAI models; research (artist lookups) leans on Claude. */
+/** First available entry wins. Lyrics run on ChatGPT; research (artist lookups) uses Claude when a key is set. */
 const PREFERENCE: Record<Role, string[]> = {
-  lyrics: ["codex:gpt-6.1-sol", "openai:gpt-6.2-sol", "anthropic:claude-opus-5-5"],
-  fast: ["codex:gpt-6-luna", "openai:gpt-6-luna", "anthropic:claude-haiku-5-5"],
-  research: ["anthropic:claude-opus-5-5", "codex:gpt-6.1-sol", "openai:gpt-6.2-sol"],
+  lyrics: ["codex:gpt-6.2-astra", "anthropic:claude-opus-5-5"],
+  fast: ["codex:gpt-6.2-sol", "anthropic:claude-haiku-5-5"],
+  research: ["anthropic:claude-opus-5-5", "codex:gpt-6.2-astra"],
 };
 
 const ROLE_ENV: Record<Role, string> = {
@@ -53,10 +53,14 @@ function isExecutable(path: string): boolean {
   }
 }
 
+/** CODEX_BIN if set, else the CLI pinned in this app's dependencies, else whatever `codex` is on PATH. */
 export function codexBinary(): string | null {
   const candidates = process.env.CODEX_BIN
     ? [process.env.CODEX_BIN]
-    : (process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join(dir, "codex"));
+    : [
+        join(process.cwd(), "node_modules", ".bin", "codex"),
+        ...(process.env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join(dir, "codex")),
+      ];
   return candidates.find(isExecutable) ?? null;
 }
 
@@ -69,8 +73,6 @@ export function providerAvailable(provider: Provider): boolean {
   switch (provider) {
     case "codex":
       return codexBinary() !== null && codexSignedIn();
-    case "openai":
-      return Boolean(process.env.OPENAI_API_KEY);
     case "anthropic":
       return Boolean(process.env.ANTHROPIC_API_KEY);
   }
@@ -94,7 +96,7 @@ export function resolveModel(role: Role, requested?: string): ModelOption {
     PREFERENCE[role].map(usable).find(Boolean);
   if (!picked) {
     throw new ModelUnavailableError(
-      "No model is available. Sign in to the Codex CLI with your ChatGPT account (codex login), or set OPENAI_API_KEY or ANTHROPIC_API_KEY in apps/notepad/.env.local.",
+      "No model is available. Sign in to Codex with your ChatGPT account (pnpm --filter @lyrics/notepad exec codex login), or set ANTHROPIC_API_KEY in apps/notepad/.env.local.",
     );
   }
   return picked;

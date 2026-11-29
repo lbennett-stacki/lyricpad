@@ -3,7 +3,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
-import OpenAI from "openai";
 import { codexBinary, type ModelOption } from "./models";
 
 export type JsonSchema = Record<string, unknown>;
@@ -29,7 +28,6 @@ export async function generateJson<T>(option: ModelOption, req: GenerateRequest)
 
 const GENERATORS: Record<ModelOption["provider"], (o: ModelOption, r: GenerateRequest) => Promise<string>> = {
   codex: generateWithCodex,
-  openai: generateWithOpenAI,
   anthropic: generateWithAnthropic,
 };
 
@@ -119,22 +117,6 @@ function codexError(stderr: string): string | null {
   const lines = stderr.split("\n").filter((l) => /error/i.test(l));
   const api = lines.map((l) => /"message":"([^"]+)"/.exec(l)?.[1]).find(Boolean);
   return api ?? lines.at(-1)?.trim() ?? null;
-}
-
-async function generateWithOpenAI(option: ModelOption, req: GenerateRequest): Promise<string> {
-  const client = new OpenAI();
-  const response = await client.responses.create(
-    {
-      model: option.model,
-      instructions: req.system,
-      input: req.user,
-      reasoning: { effort: option.effort },
-      store: false,
-      text: { format: { type: "json_schema", name: "lyricpad", schema: req.schema, strict: true } },
-    },
-    { signal: req.signal },
-  );
-  return response.output_text;
 }
 
 async function generateWithAnthropic(option: ModelOption, req: GenerateRequest): Promise<string> {

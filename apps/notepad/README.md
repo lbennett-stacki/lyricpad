@@ -15,23 +15,22 @@ The app picks the first model it can reach for each job. You can override the ch
 
 | Job | Default order | Env override |
 | --- | --- | --- |
-| Five options (Cmd/Ctrl+I) | `codex:gpt-6.1-sol`, `openai:gpt-6.2-sol`, `anthropic:claude-opus-5-5` | `LYRICPAD_LYRICS_MODEL` |
-| Quick line (Enter) | `codex:gpt-6-luna`, `openai:gpt-6-luna`, `anthropic:claude-haiku-5-5` | `LYRICPAD_FAST_MODEL` |
-| Style card (Inspiration) | `anthropic:claude-opus-5-5`, `codex:gpt-6.1-sol`, `openai:gpt-6.2-sol` | `LYRICPAD_RESEARCH_MODEL` |
+| Five options (Cmd/Ctrl+I) | `codex:gpt-6.2-astra`, `anthropic:claude-opus-5-5` | `LYRICPAD_LYRICS_MODEL` |
+| Quick line (Enter) | `codex:gpt-6.2-sol`, `anthropic:claude-haiku-5-5` | `LYRICPAD_FAST_MODEL` |
+| Style card (Inspiration) | `anthropic:claude-opus-5-5`, `codex:gpt-6.2-astra` | `LYRICPAD_RESEARCH_MODEL` |
 
-- **`codex:*`** runs on your ChatGPT subscription through the local Codex CLI. Install it and run `codex login` once. Each call runs `codex exec` with the lyric prompt in place of Codex's coding instructions, and with your Codex config, rules, hooks, plugins and AGENTS.md switched off. It only works where the CLI is installed, so it is for local use.
-- **`openai:*`** needs `OPENAI_API_KEY`.
+- **`codex:*`** runs on your ChatGPT subscription (Plus is enough), not the OpenAI API. The app pins Codex CLI 0.172.0 as a dependency because older CLIs do not list the GPT-6.2 models. Sign in once with `pnpm --filter @lyrics/notepad exec codex login`; it shares `~/.codex` with any other Codex install. Each call runs `codex exec` with the lyric prompt in place of Codex's coding instructions, with your Codex config, rules, hooks, plugins and AGENTS.md switched off, and with its shell, file, browser and web tools disabled. It runs on your machine, so it is for local use.
 - **`anthropic:*`** needs `ANTHROPIC_API_KEY`. Opus and Sonnet calls use Anthropic's server-side refusal fallback.
 
-Put keys in `apps/notepad/.env.local`:
+Optional keys go in `apps/notepad/.env.local`:
 
 ```bash
-OPENAI_API_KEY=...          # optional
-ANTHROPIC_API_KEY=...       # optional
+ANTHROPIC_API_KEY=...       # optional: Claude models, and Claude for style cards
 GENIUS_ACCESS_TOKEN=...     # optional: lets the style card study a few short excerpts
+CODEX_BIN=...               # optional: use a different codex binary
 ```
 
-Speed on the ChatGPT subscription, measured on 2026-11-29: a quick line takes about 4 s, five options take 17–28 s, a style card takes about 17 s.
+Speed on a Plus subscription, measured on 2026-11-29: a quick line takes about 5 s, five options take 7–9 s, a style card takes about 20 s.
 
 ## How suggestions work
 
