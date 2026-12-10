@@ -67,6 +67,22 @@ export type FilterInput = {
 
 const normalize = (t: string) => words(t).join(" ");
 
+const STOP = new Set(
+  "the and but for you your you're yours i'm i've i'll i'd she her he him his they them their we our was were are not ain't don't didn't can't won't that this with what when then than just still like into from out off all got get gon gonna wanna had has have been on in at to of it it's me my mine so up no oh yeah baby".split(" "),
+);
+
+/** Content words, crudely singularised, for telling two candidates apart. */
+export function contentWords(text: string): Set<string> {
+  return new Set(
+    words(text)
+      .filter((w) => w.length > 2 && !STOP.has(w))
+      .map((w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w)),
+  );
+}
+
+/** Score lost per content word a candidate shares with one already picked. */
+const SHARED_WORD_PENALTY = 2;
+
 export function filterCandidates(input: FilterInput, tools: RankTools = {}): Candidate[] {
   const seen = new Set(input.rejected.map(normalize));
   const writerLines = new Set(input.writerText.split("\n").map(normalize).filter(Boolean));
@@ -94,13 +110,24 @@ export function filterCandidates(input: FilterInput, tools: RankTools = {}): Can
     if (input.rhymeTarget && tools.rhymeKind) {
       const end = lastWord(fullLine);
       const kind = end ? tools.rhymeKind(end, input.rhymeTarget) : null;
-      if (kind) score += 2; // perfect and slant count the same: the prompt prefers slant
+      score += kind ? 2 : -2; // perfect and slant count the same: the prompt prefers slant
     }
     scored.push({ c: { text, strategy }, score, order });
   });
 
-  return scored
-    .sort((a, b) => b.score - a.score || a.order - b.order)
-    .slice(0, input.limit)
-    .map((s) => s.c);
+  // Greedy pick: each round takes the best candidate after a penalty for words it shares with
+  // those already taken, so five options are five ideas. Words from the pad don't count.
+  const shared = contentWords(input.writerText);
+  const pool = scored.map((s) => ({ ...s, words: [...contentWords(s.c.text)].filter((w) => !shared.has(w)) }));
+  const taken = new Set<string>();
+  const picked: Candidate[] = [];
+  while (picked.length < input.limit && pool.length) {
+    const adjusted = (s: (typeof pool)[number]) =>
+      s.score - SHARED_WORD_PENALTY * s.words.filter((w) => taken.has(w)).length;
+    pool.sort((a, b) => adjusted(b) - adjusted(a) || a.order - b.order);
+    const best = pool.shift()!;
+    best.words.forEach((w) => taken.add(w));
+    picked.push(best.c);
+  }
+  return picked;
 }

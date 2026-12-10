@@ -3,13 +3,16 @@ import { dictionary } from "cmu-pronouncing-dictionary";
 import { countLineSyllables, rhymeKind } from "~/lib/phonetics";
 import { filterCandidates } from "~/lib/lyrics/candidates";
 import { caretContext } from "~/lib/lyrics/context";
-import { buildSystemPrompt, buildUserPrompt, candidatesSchema } from "~/lib/lyrics/prompt";
+import { buildSystemPrompt, buildUserPrompt, candidatesSchema, pickMoves } from "~/lib/lyrics/prompt";
 import type { SuggestResponse } from "~/lib/lyrics/types";
 import { parseSuggestRequest } from "~/lib/lyrics/validate";
 import { generateJson, GenerationError } from "~/server/generate";
 import { ModelUnavailableError, resolveModel } from "~/server/models";
 
 type RawCandidates = { candidates?: { text?: unknown; strategy?: unknown }[] };
+
+/** Fewer kept options than this after filtering, and five-option mode asks once more. */
+const MIN_FULL = 4;
 
 export const POST = async (req: NextRequest) => {
   const request = parseSuggestRequest(await req.json().catch(() => null));
@@ -19,27 +22,39 @@ export const POST = async (req: NextRequest) => {
     const { partial } = caretContext(request.before);
     const countSyllables = (line: string) => countLineSyllables(line, dictionary);
 
-    const raw = await generateJson<RawCandidates>(option, {
-      system: buildSystemPrompt(request.genre, request.mode),
-      user: buildUserPrompt(request, countSyllables(partial)),
-      schema: candidatesSchema(),
-      signal: req.signal,
-    });
+    const full = request.mode === "full";
+    const moves = full ? pickMoves() : [];
+    const ask = (rejected: string[]) =>
+      generateJson<RawCandidates>(option, {
+        system: buildSystemPrompt(request.genre, request.mode),
+        user: buildUserPrompt({ ...request, rejected }, countSyllables(partial), moves),
+        schema: candidatesSchema(),
+        signal: req.signal,
+      }).then((r) => (r.candidates ?? []).map((c) => ({ text: String(c.text ?? ""), strategy: String(c.strategy ?? "") })));
 
-    const candidates = filterCandidates(
-      {
-        raw: (raw.candidates ?? []).map((c) => ({ text: String(c.text ?? ""), strategy: String(c.strategy ?? "") })),
-        partial,
-        genre: request.genre,
-        targetSyllables: request.targetSyllables,
-        rhymeTarget: request.rhymeTarget,
-        writerText: [request.before, request.after, ...request.voiceLines].join("\n"),
-        references: [],
-        rejected: request.rejected,
-        limit: request.mode === "full" ? 5 : 1,
-      },
-      { countSyllables, rhymeKind: (a, b) => rhymeKind(a, b, dictionary) },
-    );
+    const pick = (raw: { text: string; strategy: string }[]) =>
+      filterCandidates(
+        {
+          raw,
+          partial,
+          genre: request.genre,
+          targetSyllables: request.targetSyllables,
+          rhymeTarget: request.rhymeTarget,
+          writerText: [request.before, request.after, ...request.voiceLines].join("\n"),
+          references: [],
+          rejected: request.rejected,
+          limit: full ? 5 : 1,
+        },
+        { countSyllables, rhymeKind: (a, b) => rhymeKind(a, b, dictionary) },
+      );
+
+    let raw = await ask(request.rejected);
+    let candidates = pick(raw);
+    if (full && candidates.length < MIN_FULL) {
+      // The model sometimes returns one or two lines; one more ask, told what it already offered.
+      raw = [...raw, ...(await ask([...raw.map((c) => c.text), ...request.rejected]))];
+      candidates = pick(raw);
+    }
 
     return NextResponse.json({ candidates, model: option.id } satisfies SuggestResponse);
   } catch (error) {

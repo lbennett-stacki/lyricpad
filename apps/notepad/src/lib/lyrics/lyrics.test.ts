@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { autoRhymeTarget, caretContext, lastWord, resolveTargets, sectionKindFromLabel } from "./context";
-import { cleanCandidate, filterCandidates, overlapsReference, stockHits } from "./candidates";
-import { buildSystemPrompt, buildUserPrompt } from "./prompt";
+import { cleanCandidate, contentWords, filterCandidates, overlapsReference, stockHits } from "./candidates";
+import { buildSystemPrompt, buildUserPrompt, pickMoves, POOL_SIZE } from "./prompt";
 import { cleanGeniusLyrics, stripQuotedLines } from "./style";
 import { parseSuggestRequest } from "./validate";
 import type { SuggestRequest } from "./types";
@@ -115,6 +115,44 @@ describe("candidate cleanup", () => {
     expect(out).toEqual([]);
   });
 
+  it("keeps five different ideas, not five lines about the same thing", () => {
+    const out = filterCandidates({
+      raw: [
+        { text: "your spare key still on my ring", strategy: "natural" },
+        { text: "left the key under the mat for you", strategy: "image" },
+        { text: "I want you gone and I want you here", strategy: "plain" },
+      ],
+      partial: "",
+      genre: "rnb",
+      targetSyllables: null,
+      rhymeTarget: null,
+      writerText: "",
+      references: [],
+      rejected: [],
+      limit: 2,
+    });
+    expect(out.map((c) => c.strategy)).toEqual(["natural", "plain"]);
+  });
+
+  it("lets candidates share words the pad already uses", () => {
+    const out = filterCandidates({
+      raw: [
+        { text: "ring it one more time", strategy: "natural" },
+        { text: "let it ring till Monday", strategy: "time" },
+      ],
+      partial: "",
+      genre: "rnb",
+      targetSyllables: null,
+      rhymeTarget: null,
+      writerText: "Said I'd let it ring",
+      references: [],
+      rejected: [],
+      limit: 2,
+    });
+    expect(out.map((c) => c.strategy)).toEqual(["natural", "time"]);
+    expect(contentWords("Keys, phones and the keys")).toEqual(new Set(["key", "phone"]));
+  });
+
   it("detects five-word overlaps only", () => {
     expect(overlapsReference("one two three four", ["one two three four five"])).toBe(false);
     expect(overlapsReference("x one two three four five", ["one two three four five y"])).toBe(true);
@@ -152,6 +190,18 @@ describe("prompt", () => {
     expect(user).toContain("Write the opening line.");
     expect(user).not.toContain("<voice>");
     expect(user).not.toContain("<style>");
+  });
+
+  it("draws a fresh set of moves, always starting with natural", () => {
+    let seed = 1;
+    const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    const moves = pickMoves(random);
+    expect(moves).toHaveLength(POOL_SIZE);
+    expect(moves[0]).toBe("natural");
+    expect(new Set(moves).size).toBe(POOL_SIZE);
+    expect(pickMoves(random)).not.toEqual(moves);
+    expect(buildUserPrompt(req, 2, moves)).toContain(`<moves>\nnatural\n${moves[1]}\n${moves[2]}`);
+    expect(buildUserPrompt(req, 2)).not.toContain("<moves>");
   });
 
   it("carries genre craft and the avoid list in a stable system prompt", () => {
