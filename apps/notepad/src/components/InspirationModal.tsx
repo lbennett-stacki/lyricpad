@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StyleSource } from "~/lib/lyrics/types";
+import { GENRES, GENRE_LABELS, type Genre, type StyleSource } from "~/lib/lyrics/types";
 import { briefFromIdea, type TrackIdea } from "~/lib/lyrics/ideas";
 import { TrackIdeas } from "./TrackIdeas";
 
@@ -28,6 +28,9 @@ interface InspirationModalProps {
   ideas: IdeasState;
   /** Called when the writer starts from an idea, after its brief is put in the box. */
   onIdeaChosen: (idea: TrackIdea) => void;
+  genre: Genre;
+  /** Sets the pad's genre and re-pitches ideas in it; `steer` is whatever is in the brief box. */
+  onGenreChange: (genre: Genre, steer: string) => void;
 }
 
 export function InspirationModal({
@@ -40,6 +43,8 @@ export function InspirationModal({
   isLoading,
   ideas,
   onIdeaChosen,
+  genre,
+  onGenreChange,
 }: InspirationModalProps) {
   const [draft, setDraft] = useState(brief);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +102,25 @@ export function InspirationModal({
           rapping than singing”. It becomes a style card the co-writer reads. No lyrics from other songs are kept or
           sent with suggestions.
         </p>
+
+        <div className="mt-4 flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Genre">
+          <span className="mr-1 text-xs uppercase tracking-wide text-foreground/50">Genre</span>
+          {GENRES.map((g) => (
+            <button
+              key={g}
+              role="radio"
+              aria-checked={g === genre}
+              onClick={() => g !== genre && onGenreChange(g, draft)}
+              className={
+                g === genre
+                  ? "rounded-md bg-foreground px-2.5 py-1 text-xs text-background"
+                  : "rounded-md border border-foreground/[0.08] px-2.5 py-1 text-xs text-foreground/80 hover:bg-foreground/5"
+              }
+            >
+              {GENRE_LABELS[g]}
+            </button>
+          ))}
+        </div>
 
         <TrackIdeas
           current={ideas.current}
