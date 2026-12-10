@@ -18,21 +18,40 @@ export const SECTION_KINDS = [
 ] as const;
 export type SectionKind = (typeof SECTION_KINDS)[number];
 
+/** The moves a five-option request draws from. "natural" is also the quick line's only move. */
 export const STRATEGIES = [
   "natural",
-  "internal",
+  "plain",
+  "admission",
+  "brag",
+  "quote",
+  "question",
+  "time",
+  "callback",
   "image",
+  "number",
+  "internal",
   "flip",
   "breath",
+  "joke",
 ] as const;
 export type Strategy = (typeof STRATEGIES)[number];
 
 export const STRATEGY_LABELS: Record<Strategy, string> = {
   natural: "natural",
+  plain: "say it plain",
+  admission: "admission",
+  brag: "brag",
+  quote: "quoted speech",
+  question: "question",
+  time: "time jump",
+  callback: "callback",
+  image: "one detail",
+  number: "number",
   internal: "internal rhyme",
-  image: "concrete image",
   flip: "flip",
   breath: "breath line",
+  joke: "self-roast",
 };
 
 /** "fast" = one ghost line on Enter; "full" = five candidates on Cmd/Ctrl+I. */
