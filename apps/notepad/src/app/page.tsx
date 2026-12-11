@@ -24,7 +24,7 @@ import { countLineSyllables, lineStress } from "~/lib/phonetics";
 import { caretContext, resolveTargets } from "~/lib/lyrics/context";
 import { collectVoiceLines } from "~/lib/pads";
 import { readAllPads } from "~/lib/storage";
-import type { InspirationResponse, SuggestMode } from "~/lib/lyrics/types";
+import type { Genre, InspirationResponse, SuggestMode } from "~/lib/lyrics/types";
 
 const pill =
   "rounded-full border border-foreground/[0.08] bg-background/70 px-3 py-1.5 text-xs text-foreground/80 shadow-sm backdrop-blur hover:bg-foreground/5";
@@ -72,12 +72,12 @@ function Editor() {
 
   /** The writer's own lines from other pads; empty when storage is blocked. */
   const readVoiceLines = useCallback(
-    (max: number) => {
+    (max: number, genre: Genre = settings.genre) => {
       try {
         return collectVoiceLines(
           readAllPads().map((p) => ({ ...p, genre: p.settings?.genre ?? "" })),
           currentPadId,
-          settings.genre,
+          genre,
           max,
         );
       } catch {
@@ -88,9 +88,18 @@ function Editor() {
   );
 
   const pitchIdeas = useCallback(
-    (steer: string) =>
-      void trackIdeas.pitch({ genre: settings.genre, steer, voiceLines: readVoiceLines(20) }),
+    (steer: string, genre: Genre = settings.genre) =>
+      void trackIdeas.pitch({ genre, steer, voiceLines: readVoiceLines(20, genre) }),
     [trackIdeas, settings.genre, readVoiceLines],
+  );
+
+  /** Picking a genre in Inspiration re-pitches ideas in it, replacing any pitch still in flight. */
+  const handleGenreChange = useCallback(
+    (genre: Genre, steer: string) => {
+      pad.updateSettings({ genre });
+      pitchIdeas(steer, genre);
+    },
+    [pad, pitchIdeas],
   );
 
   const requestSuggestions = useCallback(
@@ -409,6 +418,8 @@ function Editor() {
         isLoading={isBuildingStyle}
         ideas={ideasForModal}
         onIdeaChosen={handleIdeaChosen}
+        genre={settings.genre}
+        onGenreChange={handleGenreChange}
       />
 
       <SongDraftModal
