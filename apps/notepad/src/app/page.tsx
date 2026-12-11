@@ -72,12 +72,12 @@ function Editor() {
 
   /** The writer's own lines from other pads; empty when storage is blocked. */
   const readVoiceLines = useCallback(
-    (max: number) => {
+    (max: number, genre: Genre = settings.genre) => {
       try {
         return collectVoiceLines(
           readAllPads().map((p) => ({ ...p, genre: p.settings?.genre ?? "" })),
           currentPadId,
-          settings.genre,
+          genre,
           max,
         );
       } catch {
@@ -89,7 +89,7 @@ function Editor() {
 
   const pitchIdeas = useCallback(
     (steer: string, genre: Genre = settings.genre) =>
-      void trackIdeas.pitch({ genre, steer, voiceLines: readVoiceLines(20) }),
+      void trackIdeas.pitch({ genre, steer, voiceLines: readVoiceLines(20, genre) }),
     [trackIdeas, settings.genre, readVoiceLines],
   );
 

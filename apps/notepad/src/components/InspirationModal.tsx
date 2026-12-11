@@ -103,13 +103,12 @@ export function InspirationModal({
           sent with suggestions.
         </p>
 
-        <div className="mt-4 flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Genre">
+        <div className="mt-4 flex flex-wrap items-center gap-1.5" role="group" aria-label="Genre">
           <span className="mr-1 text-xs uppercase tracking-wide text-foreground/50">Genre</span>
           {GENRES.map((g) => (
             <button
               key={g}
-              role="radio"
-              aria-checked={g === genre}
+              aria-pressed={g === genre}
               onClick={() => g !== genre && onGenreChange(g, draft)}
               className={
                 g === genre
